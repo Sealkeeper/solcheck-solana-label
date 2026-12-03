@@ -1,0 +1,22 @@
+{
+  "name": "solcheck-solana-label",
+  "version": "1.0.0",
+  "description": "SolCheck — Plain-English FDA-style Nutrition Label & 3-second safety scanner for everyday Solana users, powered by CoinGecko API and live Solana Mainnet RPC.",
+  "type": "module",
+  "main": "solcheck_core.mjs",
+  "scripts": {
+    "test": "node test.mjs"
+  },
+  "keywords": [
+    "solana",
+    "coingecko",
+    "consumer-app",
+    "nutrition-label",
+    "token-safety",
+    "superteam"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
