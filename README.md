@@ -1,4 +1,6 @@
-# SolCheck — The 3-Second "Nutrition Label" for Any Solana Coin
+﻿# SolCheck — The 3-Second "Nutrition Label" for Any Solana Coin
+
+[![Live API & Engine CI](https://github.com/Sealkeeper/solcheck-solana-label/actions/workflows/ci.yml/badge.svg)](https://github.com/Sealkeeper/solcheck-solana-label/actions/workflows/ci.yml)
 
 > **Superteam × CoinGecko `Long Tail` Solana Hackathon — Consumer Apps Track**
 > **Live Interactive App**: **[https://sealkeeper.github.io/solcheck-solana-label/](https://sealkeeper.github.io/solcheck-solana-label/)**
