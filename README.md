@@ -24,6 +24,20 @@ Everyday newcomers buying their first Solana coin get burned because existing cr
 
 ---
 
+## System Architecture
+
+```mermaid
+flowchart LR
+  U["Everyday User / Phantom Wallet"] --> UI["SolCheck Web App (FDA Label UI)"]
+  UI -->|"Trending / Search / 24h OHLCV"| CG["CoinGecko Onchain API"]
+  UI -->|"getAccountInfo (jsonParsed) & Token Accounts"| SOL["Solana Mainnet-Beta RPC"]
+  CG --> ENG["Plain-English Grading Engine (A-F + Cash-Out Slippage)"]
+  SOL --> ENG
+  ENG --> OUT["Shareable PNG Card / ELI5 Speech / Jupiter Safe Guard"]
+```
+
+---
+
 ## How CoinGecko API is Used
 
 SolCheck queries the **CoinGecko Onchain API** (`https://pro-api.coingecko.com/api/v3/onchain` via optional `COINGECKO_API_KEY`, with automatic zero-config fallback to public **GeckoTerminal v2 API** `https://api.geckoterminal.com/api/v2`):
