@@ -675,12 +675,23 @@
       let live = false;
       if (!token.isSimulatedTrap && token.poolAddress) {
         try {
-          const res = await fetch(`${COINGECKO_BASE}/networks/solana/pools/${encodeURIComponent(token.poolAddress)}/ohlcv/hour?aggregate=1&limit=24&currency=usd`);
-          if (res.ok) {
-            const j = await res.json();
-            const list = (j?.data?.attributes?.ohlcv_list || []).slice().reverse();
-            prices = list.map(x => Number(x[4])).filter(v => v > 0);
-            if (prices.length >= 2) live = true;
+          const cacheKey = `sc_ohlcv_${token.poolAddress}`;
+          const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
+          if (cached && Date.now() - cached.ts < 60000 && Array.isArray(cached.prices) && cached.prices.length >= 2) {
+            prices = cached.prices;
+            live = true;
+          } else {
+            await new Promise(r => setTimeout(r, 600));
+            const res = await fetch(`${COINGECKO_BASE}/networks/solana/pools/${encodeURIComponent(token.poolAddress)}/ohlcv/hour?aggregate=1&limit=24&currency=usd`);
+            if (res.ok) {
+              const j = await res.json();
+              const list = (j?.data?.attributes?.ohlcv_list || []).slice().reverse();
+              prices = list.map(x => Number(x[4])).filter(v => v > 0);
+              if (prices.length >= 2) {
+                live = true;
+                try { localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), prices })); } catch {}
+              }
+            }
           }
         } catch {}
       }
@@ -738,9 +749,23 @@
 
     async function loadTrending() {
       try {
-        const res = await fetch(`${COINGECKO_BASE}/networks/solana/trending_pools?page=1`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const j = await res.json();
+        let j = null;
+        try {
+          const cached = JSON.parse(localStorage.getItem("sc_trending_v1") || "null");
+          if (cached && Date.now() - cached.ts < 60000 && Array.isArray(cached.data) && cached.data.length) {
+            j = { data: cached.data };
+          }
+        } catch {}
+        if (!j) {
+          const res = await fetch(`${COINGECKO_BASE}/networks/solana/trending_pools?page=1`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          j = await res.json();
+          try {
+            if (Array.isArray(j.data) && j.data.length) {
+              localStorage.setItem("sc_trending_v1", JSON.stringify({ ts: Date.now(), data: j.data }));
+            }
+          } catch {}
+        }
         const parsed = (j.data || []).slice(0, 8).map(parsePool);
         if (!parsed.length) throw new Error("Empty");
         trendingTokens = parsed;
