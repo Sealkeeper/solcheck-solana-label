@@ -4,6 +4,7 @@
 
 > **Superteam × CoinGecko `Long Tail` Solana Hackathon — Consumer Apps Track**
 > **Live Interactive App**: **[https://sealkeeper.github.io/solcheck-solana-label/](https://sealkeeper.github.io/solcheck-solana-label/)**
+> **Video Demo (30s Narrated Walkthrough)**: **[https://youtu.be/myULW1zaiCA](https://youtu.be/myULW1zaiCA)** ([Backup HD Web Player](https://sealkeeper.github.io/solcheck-solana-label/demo.html))
 > **Data Attribution**: Live Solana prices, liquidity pools & 24h charts powered by **[CoinGecko API](https://www.coingecko.com/en/api)** & GeckoTerminal.
 
 ![SolCheck Safe Coin Nutrition Label](docs/label-safe.png)
