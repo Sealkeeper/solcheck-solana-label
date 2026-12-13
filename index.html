@@ -417,7 +417,10 @@
     let activeLabel = null;
     let testSellUsd = 500;
     let trendingTokens = [];
+    let isLiveTrending = false;
+    let gtCooldownUntil = 0;
     const mintCache = new Map();
+    const SHARED_TREND_KEY = "sealkeeper_cg_sol_trending_v1";
 
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(Number(v)) ? Number(v) : lo));
 
@@ -668,7 +671,7 @@
       }
     }
 
-    async function drawMoodChart(token) {
+    async function drawMoodChart(token, { allowLiveFetch = true } = {}) {
       const canvas = document.getElementById("moodCanvas");
       const meta = document.getElementById("moodMeta");
       let prices = [];
@@ -677,11 +680,12 @@
         try {
           const cacheKey = `sc_ohlcv_${token.poolAddress}`;
           const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
-          if (cached && Date.now() - cached.ts < 60000 && Array.isArray(cached.prices) && cached.prices.length >= 2) {
+          if (cached && Date.now() - cached.ts < 90000 && Array.isArray(cached.prices) && cached.prices.length >= 2) {
             prices = cached.prices;
             live = true;
-          } else {
-            await new Promise(r => setTimeout(r, 600));
+          } else if (allowLiveFetch && Date.now() >= gtCooldownUntil) {
+            await new Promise(r => setTimeout(r, 1500));
+            if (activeToken !== token) return;
             const res = await fetch(`${COINGECKO_BASE}/networks/solana/pools/${encodeURIComponent(token.poolAddress)}/ohlcv/hour?aggregate=1&limit=24&currency=usd`);
             if (res.ok) {
               const j = await res.json();
@@ -691,9 +695,13 @@
                 live = true;
                 try { localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), prices })); } catch {}
               }
+            } else {
+              gtCooldownUntil = Date.now() + 20000;
             }
           }
-        } catch {}
+        } catch {
+          gtCooldownUntil = Date.now() + 20000;
+        }
       }
       if (prices.length < 2) {
         const end = token.priceUsd || 1;
@@ -738,22 +746,26 @@
       ctx.fill();
     }
 
-    async function selectToken(token) {
+    async function selectToken(token, { allowChartFetch = true } = {}) {
       activeToken = token;
       activeMintCheck = { verified: false, canPrintMore: null, canFreezeWallet: null };
       renderLabel();
-      drawMoodChart(token);
+      drawMoodChart(token, { allowLiveFetch: allowChartFetch });
       activeMintCheck = await verifyMintOnSolana(token);
       if (activeToken === token) renderLabel();
     }
 
     async function loadTrending() {
+      isLiveTrending = false;
       try {
         let j = null;
         try {
-          const cached = JSON.parse(localStorage.getItem("sc_trending_v1") || "null");
-          if (cached && Date.now() - cached.ts < 60000 && Array.isArray(cached.data) && cached.data.length) {
-            j = { data: cached.data };
+          for (const key of [SHARED_TREND_KEY, "sc_trending_v1"]) {
+            const cached = JSON.parse(localStorage.getItem(key) || "null");
+            if (cached && Date.now() - cached.ts < 90000 && Array.isArray(cached.data) && cached.data.length) {
+              j = { data: cached.data };
+              break;
+            }
           }
         } catch {}
         if (!j) {
@@ -762,15 +774,19 @@
           j = await res.json();
           try {
             if (Array.isArray(j.data) && j.data.length) {
-              localStorage.setItem("sc_trending_v1", JSON.stringify({ ts: Date.now(), data: j.data }));
+              const payload = JSON.stringify({ ts: Date.now(), data: j.data });
+              localStorage.setItem(SHARED_TREND_KEY, payload);
+              localStorage.setItem("sc_trending_v1", payload);
             }
           } catch {}
         }
         const parsed = (j.data || []).slice(0, 8).map(parsePool);
         if (!parsed.length) throw new Error("Empty");
         trendingTokens = parsed;
+        isLiveTrending = true;
         document.getElementById("liveSourceTag").textContent = "● Live CoinGecko Solana";
       } catch {
+        gtCooldownUntil = Date.now() + 20000;
         trendingTokens = FALLBACK_TRENDING;
         document.getElementById("liveSourceTag").textContent = "● Offline Demo Mode";
       }
@@ -792,7 +808,7 @@
         grid.appendChild(btn);
       });
 
-      if (!activeToken && trendingTokens.length) selectToken(trendingTokens[0]);
+      if (!activeToken && trendingTokens.length) selectToken(trendingTokens[0], { allowChartFetch: isLiveTrending });
     }
 
     async function searchAndSelect(query) {
