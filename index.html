@@ -1053,8 +1053,8 @@
       grid.innerHTML = "";
 
       const [balRes, sigsRes] = await Promise.all([
-        solanaRpc("getBalance", [addr]),
-        solanaRpc("getSignaturesForAddress", [addr, { limit: 4 }])
+        solanaRpc("getBalance", [addr]).catch(() => null),
+        solanaRpc("getSignaturesForAddress", [addr, { limit: 4 }]).catch(() => [])
       ]);
 
       const solBal = balRes && typeof balRes.value === "number" ? (balRes.value / 1e9) : null;
@@ -1063,7 +1063,10 @@
       const discoveredMints = new Set();
       for (const s of sigs.slice(0, 3)) {
         if (!s?.signature) continue;
-        const tx = await solanaRpc("getTransaction", [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }]);
+        const tx = await solanaRpc("getTransaction", [
+          s.signature,
+          { encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }
+        ]).catch(() => null);
         const post = tx?.meta?.postTokenBalances || [];
         for (const tb of post) {
           if (tb.owner === addr && Number(tb.uiTokenAmount?.uiAmount || 0) > 0 && tb.mint) {
