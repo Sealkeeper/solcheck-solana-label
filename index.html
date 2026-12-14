@@ -363,6 +363,10 @@
           <button class="btn dark" id="btnConnectWallet">👻 Connect Phantom / Solflare (Read-Only)</button>
           <button class="btn green" id="btnDemoWallet">✨ Try Live Demo Beginner Wallet (4 Real Coins)</button>
         </div>
+        <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin:14px auto 0;max-width:620px;">
+          <input class="search-input" id="walletAddrInput" style="font-size:13.5px;padding:10px 14px;min-width:220px;" placeholder="Or paste any Solana wallet address (read-only Mainnet scan)..." />
+          <button class="btn dark" id="btnScanWalletAddr" style="padding:10px 16px;">🔍 Scan Address</button>
+        </div>
         <div id="walletStatus" style="margin-top:14px;font-size:13.5px;font-weight:700;color:#374151;"></div>
       </div>
       <div class="wallet-grid" id="walletGrid"></div>
@@ -377,11 +381,11 @@
   <script>
     const COINGECKO_BASE = "https://api.geckoterminal.com/api/v2";
     const SOLANA_RPCS = [
-      "https://solana-rpc.publicnode.com",
-      "https://api.mainnet-beta.solana.com"
+      "https://solana-rpc.publicnode.com"
     ];
 
     const CANONICAL_MINTS = {
+      SOL: "So11111111111111111111111111111111111111112",
       JUP: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
       BONK: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
       WIF: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
@@ -421,6 +425,38 @@
     let gtCooldownUntil = 0;
     const mintCache = new Map();
     const SHARED_TREND_KEY = "sealkeeper_cg_sol_trending_v1";
+    const SHARED_COOLDOWN_KEY = "sealkeeper_gt_cooldown_until";
+
+    function isInCooldown() {
+      try {
+        const shared = Number(localStorage.getItem(SHARED_COOLDOWN_KEY) || 0);
+        if (shared > gtCooldownUntil) gtCooldownUntil = shared;
+      } catch {}
+      return Date.now() < gtCooldownUntil;
+    }
+    function markCooldown(ms = 35000) {
+      gtCooldownUntil = Math.max(gtCooldownUntil, Date.now() + ms);
+      try { localStorage.setItem(SHARED_COOLDOWN_KEY, String(gtCooldownUntil)); } catch {}
+    }
+    function readCachedPoolList(key, ttlMs = 180000) {
+      try {
+        const obj = JSON.parse(localStorage.getItem(key) || "null");
+        if (obj && (Date.now() - obj.ts < ttlMs) && Array.isArray(obj.data) && obj.data.length) {
+          return obj.data;
+        }
+      } catch {}
+      return null;
+    }
+    function writeCachedPoolList(key, data) {
+      try {
+        if (Array.isArray(data) && data.length) {
+          localStorage.setItem(key, JSON.stringify({ ts: Date.now(), data }));
+        }
+      } catch {}
+    }
+    function isSolanaBase58(s) {
+      return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(s || "").trim());
+    }
 
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(Number(v)) ? Number(v) : lo));
 
@@ -678,29 +714,37 @@
       let live = false;
       if (!token.isSimulatedTrap && token.poolAddress) {
         try {
-          const cacheKey = `sc_ohlcv_${token.poolAddress}`;
-          const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
-          if (cached && Date.now() - cached.ts < 90000 && Array.isArray(cached.prices) && cached.prices.length >= 2) {
-            prices = cached.prices;
-            live = true;
-          } else if (allowLiveFetch && Date.now() >= gtCooldownUntil) {
-            await new Promise(r => setTimeout(r, 1500));
-            if (activeToken !== token) return;
-            const res = await fetch(`${COINGECKO_BASE}/networks/solana/pools/${encodeURIComponent(token.poolAddress)}/ohlcv/hour?aggregate=1&limit=24&currency=usd`);
-            if (res.ok) {
-              const j = await res.json();
-              const list = (j?.data?.attributes?.ohlcv_list || []).slice().reverse();
-              prices = list.map(x => Number(x[4])).filter(v => v > 0);
-              if (prices.length >= 2) {
-                live = true;
-                try { localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), prices })); } catch {}
-              }
+          const cacheKey = `sealkeeper_cg_ohlcv_${token.poolAddress}`;
+          const cached = JSON.parse(localStorage.getItem(cacheKey) || localStorage.getItem(`sc_ohlcv_${token.poolAddress}`) || "null");
+          if (cached && Date.now() - cached.ts < 180000) {
+            if (Array.isArray(cached.prices) && cached.prices.length >= 2) {
+              prices = cached.prices;
+              live = true;
+            } else if (Array.isArray(cached.candles) && cached.candles.length >= 2) {
+              prices = cached.candles.map(c => Number(c.c)).filter(v => v > 0);
+              if (prices.length >= 2) live = true;
+            }
+          } else if (allowLiveFetch && !isInCooldown()) {
+            await new Promise(r => setTimeout(r, 1200));
+            if (activeToken !== token || isInCooldown()) {
+              // skip live fetch if user already switched or cooldown started
             } else {
-              gtCooldownUntil = Date.now() + 20000;
+              const res = await fetch(`${COINGECKO_BASE}/networks/solana/pools/${encodeURIComponent(token.poolAddress)}/ohlcv/hour?aggregate=1&limit=24&currency=usd`);
+              if (res.ok) {
+                const j = await res.json();
+                const list = (j?.data?.attributes?.ohlcv_list || []).slice().reverse();
+                prices = list.map(x => Number(x[4])).filter(v => v > 0);
+                if (prices.length >= 2) {
+                  live = true;
+                  try { localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), prices })); } catch {}
+                }
+              } else {
+                markCooldown(35000);
+              }
             }
           }
         } catch {
-          gtCooldownUntil = Date.now() + 20000;
+          markCooldown(35000);
         }
       }
       if (prices.length < 2) {
@@ -768,9 +812,12 @@
             }
           }
         } catch {}
-        if (!j) {
+        if (!j && !isInCooldown()) {
           const res = await fetch(`${COINGECKO_BASE}/networks/solana/trending_pools?page=1`);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          if (!res.ok) {
+            if (res.status === 429) markCooldown(35000);
+            throw new Error(`HTTP ${res.status}`);
+          }
           j = await res.json();
           try {
             if (Array.isArray(j.data) && j.data.length) {
@@ -780,13 +827,14 @@
             }
           } catch {}
         }
+        if (!j) throw new Error("Cooldown");
         const parsed = (j.data || []).slice(0, 8).map(parsePool);
         if (!parsed.length) throw new Error("Empty");
         trendingTokens = parsed;
         isLiveTrending = true;
         document.getElementById("liveSourceTag").textContent = "● Live CoinGecko Solana";
       } catch {
-        gtCooldownUntil = Date.now() + 20000;
+        markCooldown(35000);
         trendingTokens = FALLBACK_TRENDING;
         document.getElementById("liveSourceTag").textContent = "● Offline Demo Mode";
       }
@@ -811,35 +859,76 @@
       if (!activeToken && trendingTokens.length) selectToken(trendingTokens[0], { allowChartFetch: isLiveTrending });
     }
 
+    async function fetchBestPoolForMintOrQuery(query) {
+      const q = String(query || "").trim();
+      if (!q) return null;
+      const canonicalMint = CANONICAL_MINTS[q.toUpperCase()];
+      const mint = canonicalMint || (isSolanaBase58(q) ? q : "");
+      const qLow = q.toLowerCase();
+
+      // 1. Check shared localStorage cache first
+      const cacheKey = mint ? `sealkeeper_cg_tok_${mint}` : `sealkeeper_cg_search_${qLow}`;
+      const cachedRaw = readCachedPoolList(cacheKey, 180000);
+      if (cachedRaw) {
+        const list = cachedRaw.map(parsePool).sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+        if (list.length) return list[0];
+      }
+
+      // 2. Check already-loaded trending tokens
+      const inTrend = trendingTokens.find(t =>
+        (mint && t.baseMint === mint) || t.symbol.toLowerCase() === qLow
+      );
+      if (inTrend) return inTrend;
+
+      // 3. Query CoinGecko Onchain API if not in cooldown
+      if (!isInCooldown()) {
+        try {
+          const url = mint
+            ? `${COINGECKO_BASE}/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=1`
+            : `${COINGECKO_BASE}/search/pools?query=${encodeURIComponent(q)}&network=solana`;
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 6000);
+          const res = await fetch(url, { signal: ctrl.signal });
+          clearTimeout(timer);
+          if (!res.ok) {
+            if (res.status === 429) markCooldown(35000);
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const j = await res.json();
+          const raw = Array.isArray(j.data) ? j.data : [];
+          if (raw.length) {
+            writeCachedPoolList(cacheKey, raw);
+            const list = raw
+              .map(parsePool)
+              .sort((a, b) => {
+                const aExact = a.symbol.toLowerCase() === qLow || (mint && a.baseMint === mint) ? 1 : 0;
+                const bExact = b.symbol.toLowerCase() === qLow || (mint && b.baseMint === mint) ? 1 : 0;
+                if (bExact !== aExact) return bExact - aExact;
+                return b.liquidityUsd - a.liquidityUsd;
+              });
+            if (list.length) return list[0];
+          }
+        } catch {
+          markCooldown(35000);
+        }
+      }
+
+      // 4. Fallback calibrated match
+      return FALLBACK_TRENDING.find(t =>
+        (mint && t.baseMint === mint) || t.symbol.toLowerCase() === qLow
+      ) || null;
+    }
+
     async function searchAndSelect(query) {
       const q = String(query || "").trim();
       if (!q) return;
       document.getElementById("nfHeadline").textContent = `Checking live CoinGecko data for "${q}"...`;
-      const canonicalMint = CANONICAL_MINTS[q.toUpperCase()];
-      try {
-        const url = canonicalMint
-          ? `${COINGECKO_BASE}/networks/solana/tokens/${canonicalMint}/pools?page=1`
-          : `${COINGECKO_BASE}/search/pools?query=${encodeURIComponent(q)}&network=solana`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const j = await res.json();
-        const qLow = q.toLowerCase();
-        const list = (j.data || [])
-          .map(parsePool)
-          .sort((a, b) => {
-            const aExact = a.symbol.toLowerCase() === qLow ? 1 : 0;
-            const bExact = b.symbol.toLowerCase() === qLow ? 1 : 0;
-            if (bExact !== aExact) return bExact - aExact;
-            return b.liquidityUsd - a.liquidityUsd;
-          });
-        if (list.length) {
-          selectToken(list[0]);
-          return;
-        }
-      } catch {}
-      const local = FALLBACK_TRENDING.find(t => t.symbol.toLowerCase() === q.toLowerCase());
-      if (local) selectToken(local);
-      else document.getElementById("nfHeadline").textContent = `No Solana pool found for "${q}". Try JUP, BONK, or paste a Solana address.`;
+      const best = await fetchBestPoolForMintOrQuery(q);
+      if (best) {
+        selectToken(best);
+      } else {
+        document.getElementById("nfHeadline").textContent = `No Solana pool found for "${q}". Try JUP, BONK, or paste a Solana address.`;
+      }
     }
 
     function downloadLabelPng() {
@@ -939,58 +1028,83 @@
       const status = document.getElementById("walletStatus");
       status.textContent = "Loading 4 real Solana coins (3 established + 1 high-risk trap)...";
       const syms = ["JUP", "BONK", "WIF"];
-      const fetched = await Promise.all(
-        syms.map(async (sym, idx) => {
-          try {
-            const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), 5000);
-            const r = await fetch(`${COINGECKO_BASE}/networks/solana/tokens/${CANONICAL_MINTS[sym]}/pools?page=1`, { signal: ctrl.signal });
-            clearTimeout(timer);
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            const j = await r.json();
-            const best = (j.data || []).map(parsePool).sort((a, b) => b.liquidityUsd - a.liquidityUsd)[0];
-            if (best) return best;
-          } catch {}
-          return FALLBACK_TRENDING[idx];
-        })
-      );
+      const fetched = [];
+      for (let idx = 0; idx < syms.length; idx++) {
+        const sym = syms[idx];
+        const hit = await fetchBestPoolForMintOrQuery(sym);
+        fetched.push(hit || FALLBACK_TRENDING[idx]);
+        if (idx < syms.length - 1 && !isInCooldown()) {
+          await new Promise(r => setTimeout(r, 350));
+        }
+      }
       renderWalletCheckup([...fetched, TRAP_EXAMPLE], "Demo Beginner Wallet");
+    }
+
+    async function scanWalletAddress(rawAddr) {
+      const addr = String(rawAddr || "").trim();
+      const status = document.getElementById("walletStatus");
+      const grid = document.getElementById("walletGrid");
+      if (!isSolanaBase58(addr)) {
+        status.innerHTML = `<span style="color:#dc2626;">Please enter a valid Base58 Solana wallet address (32–44 characters).</span>`;
+        return;
+      }
+      const shortAddr = `${addr.slice(0, 4)}...${addr.slice(-4)}`;
+      status.textContent = `Scanning ${shortAddr} on Solana Mainnet-Beta JSON-RPC...`;
+      grid.innerHTML = "";
+
+      const [balRes, sigsRes] = await Promise.all([
+        solanaRpc("getBalance", [addr]),
+        solanaRpc("getSignaturesForAddress", [addr, { limit: 4 }])
+      ]);
+
+      const solBal = balRes && typeof balRes.value === "number" ? (balRes.value / 1e9) : null;
+      const sigs = Array.isArray(sigsRes) ? sigsRes : [];
+
+      const discoveredMints = new Set();
+      for (const s of sigs.slice(0, 3)) {
+        if (!s?.signature) continue;
+        const tx = await solanaRpc("getTransaction", [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }]);
+        const post = tx?.meta?.postTokenBalances || [];
+        for (const tb of post) {
+          if (tb.owner === addr && Number(tb.uiTokenAmount?.uiAmount || 0) > 0 && tb.mint) {
+            discoveredMints.add(tb.mint);
+          }
+        }
+        if (discoveredMints.size >= 4) break;
+      }
+
+      const tokens = [];
+      for (const mint of [...discoveredMints].slice(0, 4)) {
+        const t = await fetchBestPoolForMintOrQuery(mint);
+        if (t) tokens.push(t);
+        if (!isInCooldown()) await new Promise(r => setTimeout(r, 350));
+      }
+
+      const solSummary = solBal !== null ? `${solBal.toFixed(4)} SOL` : "Verified";
+      const txSummary = `${sigs.length} recent Mainnet tx${sigs.length === 1 ? "" : "s"}`;
+      const headerHtml = `Live Mainnet Wallet <a href="https://solscan.io/account/${addr}" target="_blank" rel="noopener" style="color:#111827;">${shortAddr} ↗</a> (${solSummary} · ${txSummary})`;
+
+      if (!tokens.length) {
+        const solPool = await fetchBestPoolForMintOrQuery("SOL");
+        const fallbackList = solPool ? [solPool] : [FALLBACK_TRENDING[0]];
+        await renderWalletCheckup(fallbackList, `${headerHtml} · Native SOL Profile`);
+        return;
+      }
+      await renderWalletCheckup(tokens, headerHtml);
     }
 
     async function connectRealWallet() {
       const provider = window.solana || window.phantom?.solana;
       const status = document.getElementById("walletStatus");
       if (!provider) {
-        status.innerHTML = `No Phantom/Solflare wallet detected in this browser. Click <b>"✨ Try Live Demo Beginner Wallet"</b> to preview instantly!`;
+        status.innerHTML = `No Phantom/Solflare wallet detected in this browser. Paste any Solana address below or click <b>"✨ Try Live Demo Beginner Wallet"</b>!`;
         return;
       }
       try {
         const resp = await provider.connect();
         const pk = resp.publicKey.toString();
-        status.textContent = `Connected ${pk.slice(0, 4)}...${pk.slice(-4)}! Reading SPL token holdings from Solana Mainnet...`;
-        const accts = await solanaRpc("getTokenAccountsByOwner", [
-          pk,
-          { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" },
-          { encoding: "jsonParsed" }
-        ]);
-        const mints = (accts?.value || [])
-          .map(x => ({ mint: x.account.data.parsed.info.mint, amt: x.account.data.parsed.info.tokenAmount.uiAmount }))
-          .filter(x => x.amt > 0)
-          .slice(0, 6);
-        if (!mints.length) {
-          status.textContent = `Wallet ${pk.slice(0, 4)}...${pk.slice(-4)} has no SPL tokens yet. Showing Demo Beginner Wallet instead!`;
-          return runDemoWallet();
-        }
-        const tokens = [];
-        for (const m of mints) {
-          try {
-            const r = await fetch(`${COINGECKO_BASE}/search/pools?query=${m.mint}&network=solana`);
-            const j = await r.json();
-            const best = (j.data || []).map(parsePool).sort((a, b) => b.liquidityUsd - a.liquidityUsd)[0];
-            if (best) tokens.push(best);
-          } catch {}
-        }
-        renderWalletCheckup(tokens.length ? tokens : FALLBACK_TRENDING, `Wallet ${pk.slice(0, 4)}...${pk.slice(-4)}`);
+        document.getElementById("walletAddrInput").value = pk;
+        await scanWalletAddress(pk);
       } catch (err) {
         status.textContent = `Wallet connect cancelled (${err.message}).`;
       }
@@ -1010,6 +1124,8 @@
     document.getElementById("btnWalletTop").addEventListener("click", () => { switchTab("wallet"); runDemoWallet(); });
     document.getElementById("btnDemoWallet").addEventListener("click", runDemoWallet);
     document.getElementById("btnConnectWallet").addEventListener("click", connectRealWallet);
+    document.getElementById("btnScanWalletAddr").addEventListener("click", () => scanWalletAddress(document.getElementById("walletAddrInput").value));
+    document.getElementById("walletAddrInput").addEventListener("keydown", (e) => { if (e.key === "Enter") scanWalletAddress(e.target.value); });
     document.getElementById("btnCheck").addEventListener("click", () => searchAndSelect(document.getElementById("searchInput").value));
     document.getElementById("searchInput").addEventListener("keydown", (e) => { if (e.key === "Enter") searchAndSelect(e.target.value); });
     document.querySelectorAll(".q-pill[data-q]").forEach(b => b.addEventListener("click", () => searchAndSelect(b.dataset.q)));
